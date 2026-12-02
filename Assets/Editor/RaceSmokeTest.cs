@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -44,9 +45,119 @@ namespace StarSproutRally.Editor
                 return;
             }
 
+            try
+            {
+                RunProgressRegressionChecks(race);
+            }
+            catch (Exception exception)
+            {
+                Fail($"檢查點回歸測試失敗：{exception.Message}");
+                return;
+            }
+
             race.Player.GetComponent<PlayerDriver>().DebugAutopilot = true;
             race.Begin();
             Debug.Log("STARSPROUT_SMOKE_START");
+        }
+
+        static void RunProgressRegressionChecks(RaceManager race)
+        {
+            Check(race.CheckpointCount >= 3, "賽道需要至少三個方向性檢查點");
+            RaceState originalState = race.State;
+            var testObject = new GameObject("Race Progress Regression Kart");
+            KartController testKart = null;
+            try
+            {
+                testObject.transform.position = new Vector3(900f, 5f, 900f);
+                var body = testObject.AddComponent<Rigidbody>();
+                body.isKinematic = true;
+                body.useGravity = false;
+                testKart = testObject.AddComponent<KartController>();
+                testKart.NextCheckpoint = 1;
+                testKart.Lap = 0;
+                testKart.RaceProgress = 123.45f;
+
+                Vector3 originalRespawn = testKart.RespawnPosition;
+                float originalProgress = testKart.RaceProgress;
+
+                race.State = RaceState.Menu;
+                Check(!TryPassGate(race, testKart, 1), "菜單狀態不可通過檢查點");
+                CheckUnchanged(testKart, originalRespawn, originalProgress, "菜單狀態");
+
+                race.State = RaceState.Countdown;
+                Check(!TryPassGate(race, testKart, 1), "倒數狀態不可通過檢查點");
+                CheckUnchanged(testKart, originalRespawn, originalProgress, "倒數狀態");
+
+                race.State = RaceState.Racing;
+                Check(!TryPassGate(race, testKart, 2), "跳過下一個檢查點不可增加進度");
+                Check(!TryPassGate(race, testKart, 1, reverse: true), "反方向穿越不可增加進度");
+                CheckUnchanged(testKart, originalRespawn, originalProgress, "無效穿越");
+
+                Transform firstCheckpoint = race.GetCheckpoint(1);
+                Check(TryPassGate(race, testKart, 1), "正確方向通過下一個檢查點應有效");
+                float lane = race.Racers.Count > 0
+                    ? (0 - (race.Racers.Count - 1) * .5f) * 1.5f
+                    : 0f;
+                Vector3 expectedRespawn = firstCheckpoint.position + firstCheckpoint.right * lane + Vector3.up * .8f;
+                Check(Vector3.Distance(testKart.RespawnPosition, expectedRespawn) < .05f,
+                    "有效通過後應把重生點更新到檢查點");
+                Check(Quaternion.Angle(testKart.RespawnRotation, firstCheckpoint.rotation) < .1f,
+                    "有效通過後應把重生方向更新為檢查點方向");
+
+                testKart.transform.position = expectedRespawn + Vector3.up * 10f;
+                testKart.Respawn();
+                Check(Vector3.Distance(testKart.transform.position, expectedRespawn) < .05f,
+                    "車手重生時應回到最近一次有效通過的檢查點");
+
+                for (int expectedLap = 1; expectedLap <= RaceManager.TotalLaps; expectedLap++)
+                {
+                    int guard = 0;
+                    while (testKart.NextCheckpoint != RaceManager.FinishCheckpointIndex && guard++ < race.CheckpointCount)
+                    {
+                        int nextCheckpoint = testKart.NextCheckpoint;
+                        Check(TryPassGate(race, testKart, nextCheckpoint), $"第 {expectedLap} 圈未能依序通過檢查點 {nextCheckpoint}");
+                    }
+                    Check(testKart.NextCheckpoint == RaceManager.FinishCheckpointIndex, "所有路段完成後應等待通過終點門");
+                    Check(TryPassGate(race, testKart, RaceManager.FinishCheckpointIndex), $"第 {expectedLap} 圈未能通過終點門");
+                    Check(testKart.Lap == expectedLap, $"通過終點後圈數應為 {expectedLap}");
+                    if (expectedLap < RaceManager.TotalLaps)
+                        Check(!testKart.Finished && race.State == RaceState.Racing, "未滿三圈不可判定比賽結束");
+                }
+
+                Check(testKart.Finished, "完成第三圈後應標記車手完賽");
+                Check(race.State == RaceState.Racing, "測試車手完賽不可結束玩家的正式賽事");
+                Check(!TryPassGate(race, testKart, testKart.NextCheckpoint), "完賽車手不可再累計進度");
+                Debug.Log("STARSPROUT_PROGRESS_REGRESSION_PASS menu=countdown=blocked order=forward-only finish=3-laps respawn=last-valid-gate");
+            }
+            finally
+            {
+                race.State = originalState;
+                if (testKart != null) testKart.enabled = false;
+                UnityEngine.Object.Destroy(testObject);
+            }
+        }
+
+        static bool TryPassGate(RaceManager race, KartController kart, int gateIndex, bool reverse = false)
+        {
+            Transform gate = race.GetCheckpoint(gateIndex);
+            Vector3 behind = gate.position - gate.forward * 5f;
+            Vector3 ahead = gate.position + gate.forward * 5f;
+            return race.TryProcessCheckpointCrossing(kart, gateIndex,
+                reverse ? ahead : behind,
+                reverse ? behind : ahead,
+                0);
+        }
+
+        static void CheckUnchanged(KartController kart, Vector3 respawn, float progress, string context)
+        {
+            Check(kart.NextCheckpoint == 1 && kart.Lap == 0, $"{context}不可改變圈數或下一檢查點");
+            Check(Mathf.Approximately(kart.RaceProgress, progress), $"{context}不可增加賽事進度");
+            Check(Vector3.Distance(kart.RespawnPosition, respawn) < .05f, $"{context}不可改變安全重生點");
+        }
+
+        static void Check(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
         }
 
         static void Update()

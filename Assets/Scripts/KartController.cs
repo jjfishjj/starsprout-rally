@@ -21,6 +21,15 @@ namespace StarSproutRally
         public bool IsBoosting => boostTime > 0f;
         public bool IsDrifting => wasDrifting;
         public float DriftCharge01 => Mathf.Clamp01(driftCharge / 1.5f);
+        public Vector3 RespawnPosition => respawnPosition;
+        public Quaternion RespawnRotation => respawnRotation;
+
+        const float DriftMinSpeed = 8f;
+        const float DriftMinSteer = .25f;
+        const float DriftSideSpeedRatio = .32f;
+        const float MaxDriftSideSpeed = 7f;
+        const float DriftSideAcceleration = 12f;
+        const float SideSpeedRecovery = 22f;
 
         Rigidbody body;
         IKartDriver driver;
@@ -71,11 +80,19 @@ namespace StarSproutRally
             float targetSpeed = input.Brake ? 0f : (input.Throttle >= 0f ? input.Throttle * maxSpeed : input.Throttle * 8f);
             float acceleration = Mathf.Abs(targetSpeed) > Mathf.Abs(forwardSpeed) ? 18f : 28f;
             currentForwardSpeed = Mathf.MoveTowards(forwardSpeed, targetSpeed, acceleration * Time.fixedDeltaTime);
-            float sideGrip = input.Drift ? 5f : 18f;
-            currentSideSpeed = Mathf.MoveTowards(currentSideSpeed, 0f, sideGrip * Time.fixedDeltaTime);
+            bool drifting = input.Drift && Mathf.Abs(input.Steer) > DriftMinSteer && currentForwardSpeed > DriftMinSpeed;
+            float targetSideSpeed = 0f;
+            if (drifting)
+            {
+                float steerAmount = Mathf.InverseLerp(DriftMinSteer, .75f, Mathf.Abs(input.Steer));
+                float maxSideSpeed = Mathf.Min(currentForwardSpeed * DriftSideSpeedRatio, MaxDriftSideSpeed);
+                targetSideSpeed = -Mathf.Sign(input.Steer) * maxSideSpeed * steerAmount;
+            }
+            float sideAcceleration = drifting ? DriftSideAcceleration : SideSpeedRecovery;
+            currentSideSpeed = Mathf.MoveTowards(currentSideSpeed, targetSideSpeed, sideAcceleration * Time.fixedDeltaTime);
 
             float steerSpeed = 95f * Mathf.Clamp01(Mathf.Abs(currentForwardSpeed) / 4f);
-            float driftMultiplier = input.Drift && Mathf.Abs(currentForwardSpeed) > 7f ? 1.25f : 1f;
+            float driftMultiplier = drifting ? 1.15f : 1f;
             float direction = Mathf.Approximately(currentForwardSpeed, 0f) ? 1f : Mathf.Sign(currentForwardSpeed);
             Quaternion nextRotation = body.rotation * Quaternion.Euler(0f, input.Steer * steerSpeed * driftMultiplier * direction * Time.fixedDeltaTime, 0f);
             Vector3 planarVelocity = nextRotation * Vector3.forward * currentForwardSpeed + nextRotation * Vector3.right * currentSideSpeed;
@@ -86,7 +103,6 @@ namespace StarSproutRally
             else stuckTime = 0f;
             if (stuckTime > 3.5f) { Respawn(); return; }
 
-            bool drifting = input.Drift && Mathf.Abs(input.Steer) > .25f && Mathf.Abs(currentForwardSpeed) > 8f;
             if (drifting) driftCharge = Mathf.Min(1.5f, driftCharge + Time.fixedDeltaTime);
             if (wasDrifting && !drifting && driftCharge > .35f) Boost(.35f + driftCharge * .55f);
             if (!drifting) driftCharge = 0;
@@ -128,6 +144,7 @@ namespace StarSproutRally
             currentSideSpeed = 0f;
             spinTime = 0f;
             stuckTime = 0f;
+            if (RaceManager.Instance != null) RaceManager.Instance.ResetTrackedPosition(this);
         }
         public void Hit()
         {

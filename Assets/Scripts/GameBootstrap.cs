@@ -59,6 +59,17 @@ namespace StarSproutRally
             }
         }
 
+        static Vector3 TrackForward(int index)
+        {
+            Vector3 previous = Track[(index - 1 + Track.Length) % Track.Length];
+            Vector3 current = Track[index];
+            Vector3 next = Track[(index + 1) % Track.Length];
+            Vector3 incoming = (current - previous).normalized;
+            Vector3 outgoing = (next - current).normalized;
+            Vector3 tangent = incoming + outgoing;
+            return tangent.sqrMagnitude > .01f ? tangent.normalized : outgoing;
+        }
+
         void BuildTrack()
         {
             var trackRoot = new GameObject("Moonpetal Circuit").transform;
@@ -86,7 +97,11 @@ namespace StarSproutRally
                     Part("Starlight Dash", PrimitiveType.Cube, trackRoot, Vector3.Lerp(a, b, t) + Vector3.up * .14f, new Vector3(.18f, .035f, length / 9f), new Color(.9f, .92f, .76f), rotation, false, true);
                 }
 
-                var checkpoint = new GameObject($"Checkpoint {i}"); checkpoint.transform.position = a; checkpoint.transform.rotation = Quaternion.LookRotation(b - a); race.RegisterCheckpoint(checkpoint.transform);
+                var checkpoint = new GameObject(i == RaceManager.FinishCheckpointIndex ? "Start / Finish Gate" : $"Checkpoint Gate {i}");
+                checkpoint.transform.SetParent(trackRoot, false);
+                checkpoint.transform.position = a;
+                checkpoint.transform.rotation = Quaternion.LookRotation(TrackForward(i), Vector3.up);
+                race.RegisterCheckpoint(checkpoint.transform);
                 if (i % 2 == 1)
                 {
                     for (int lane = -1; lane <= 1; lane++)
@@ -103,7 +118,7 @@ namespace StarSproutRally
             var gate = new GameObject("Starbloom Start Gate").transform;
             gate.SetParent(trackRoot, false);
             gate.localPosition = Track[0];
-            gate.localRotation = Quaternion.LookRotation(Track[1] - Track[0]);
+            gate.localRotation = Quaternion.LookRotation(TrackForward(0), Vector3.up);
             Part("Left Post", PrimitiveType.Cube, gate, new Vector3(-6.25f, 3f, 0), new Vector3(.6f, 6f, .6f), railB, Quaternion.identity, false, true);
             Part("Right Post", PrimitiveType.Cube, gate, new Vector3(6.25f, 3f, 0), new Vector3(.6f, 6f, .6f), railA, Quaternion.identity, false, true);
             Part("Starbloom Banner", PrimitiveType.Cube, gate, new Vector3(0, 5.7f, 0), new Vector3(13f, .9f, .6f), new Color(.12f, .08f, .24f), Quaternion.identity, false);
