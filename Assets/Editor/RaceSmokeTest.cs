@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -48,10 +49,11 @@ namespace StarSproutRally.Editor
             try
             {
                 RunProgressRegressionChecks(race);
+                RunAIPathingRegressionChecks();
             }
             catch (Exception exception)
             {
-                Fail($"檢查點回歸測試失敗：{exception.Message}");
+                Fail($"自動回歸測試失敗：{exception.Message}");
                 return;
             }
 
@@ -146,6 +148,43 @@ namespace StarSproutRally.Editor
                 reverse ? ahead : behind,
                 reverse ? behind : ahead,
                 0);
+        }
+
+        static void RunAIPathingRegressionChecks()
+        {
+            var points = new List<Vector3>
+            {
+                new Vector3(0f, 0f, 0f),
+                new Vector3(0f, 0f, 10f),
+                new Vector3(10f, 0f, 10f),
+                new Vector3(10f, 0f, 20f)
+            };
+
+            Vector3 target = AIDriver.GetLookAheadPoint(points, 1,
+                new Vector3(0f, 0f, 8f), 5f, out float distanceToTurn);
+            Check(Vector3.Distance(target, new Vector3(3f, 0f, 10f)) < .01f,
+                "AI 前瞻目標應沿著折線路徑通過彎角，而非直線切角");
+            Check(Mathf.Abs(distanceToTurn - 2f) < .01f,
+                "AI 應能計算到下一個彎點的剩餘距離");
+
+            float turnAngle = AIDriver.GetUpcomingTurnAngle(points, 1);
+            Check(Mathf.Abs(turnAngle - 90f) < .1f, "AI 應正確辨識 90 度彎道");
+
+            float straightLookAhead = AIDriver.CalculateLookAheadDistance(0f);
+            float cornerLookAhead = AIDriver.CalculateLookAheadDistance(turnAngle);
+            Check(cornerLookAhead < straightLookAhead,
+                "急彎時 AI 應縮短前瞻距離以減少切角");
+
+            float straightThrottle = AIDriver.CalculateThrottle(0f, 0f, 30f, straightLookAhead);
+            float approachingCornerThrottle = AIDriver.CalculateThrottle(0f, 90f, 15f, straightLookAhead);
+            float cornerThrottle = AIDriver.CalculateThrottle(0f, 90f, 0f, cornerLookAhead);
+            Check(Mathf.Approximately(straightThrottle, 1f), "直線行駛應維持全油門");
+            Check(approachingCornerThrottle < straightThrottle,
+                "接近彎道時應提前降低油門");
+            Check(cornerThrottle < approachingCornerThrottle && cornerThrottle >= .62f,
+                "進入急彎時應進一步減速但保留前進動力");
+
+            Debug.Log("STARSPROUT_AI_PATHING_REGRESSION_PASS lookahead=polyline corner-speed=adaptive");
         }
 
         static void CheckUnchanged(KartController kart, Vector3 respawn, float progress, string context)
